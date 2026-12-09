@@ -43,13 +43,13 @@ export interface Ingested {
   error:{code:string;at:number;message:string}|null;
 }
 
-export async function ingest(path:string,registry:Registry,chunk=8192,diagnostic=false):Promise<Ingested>{
+export async function ingest(path:string,registry:Registry,chunk=8192,diagnostic=false,sequence=true):Promise<Ingested>{
   const width=number(chunk,1,256*1024);
   const handle=await safeOpen(path);
   try{
     const before=await handle.stat();
     check(before.isFile()&&before.size<=maxFile,"input_size",0,"来件须为不超过容量的普通文件");
-    const ledger=new Ledger(registry);
+    const ledger=new Ledger(registry,sequence);
     const reader=new LineReader();
     const blocks=new Batches(packet=>ledger.submit(packet));
     const hash=createHash("sha256");

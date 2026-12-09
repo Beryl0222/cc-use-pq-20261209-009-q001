@@ -14,6 +14,7 @@ import {daily,repeatability} from "./office/statistics.js";
 import {convert} from "./tape/import.js";
 import {render} from "./office/print.js";
 import {rosterReview} from "./office/inventory.js";
+import {joint,pairs,spans} from "./office/joint.js";
 
 const options=["--registry","--input","--chunk"];
 const findings=["--family","--protocol","--label"];
@@ -26,6 +27,7 @@ const commands:Record<string,string[]>={
   test:["--run"],
   missing:["--run"],
   segment:["--run","--from","--to"],
+  joint:["--request"],"joint-spans":["--request"],
   receipts:["--bench","--after","--limit"],
   meters:[],
   benches:[],
@@ -37,6 +39,7 @@ const commands:Record<string,string[]>={
   publish:[...findings,"--output"],
   verify:["--report"]
 };
+const repeated=new Set(["joint","joint-spans"]);
 
 const help=[
   "家电耗能试验复核站",
@@ -59,6 +62,8 @@ const help=[
   "test --run 试验号 查看过程、阶段和原始位置",
   "missing --run 试验号 确定未盖全的采样时间",
   "segment --run 试验号 --from 毫秒 --to 毫秒 复算区间",
+  "joint --request 联合.json [--input 来件.log ...] 双表联合测量与去重计量",
+  "joint-spans --request 联合.json [--input 来件.log ...] 查看已确定跨度与待补证据",
   "receipts [--bench 台号] [--after 字节] [--limit 条数]",
   "meters 查询仪器校准使用及超量程记录",
   "benches 查询试验台最近办理情况",
@@ -73,6 +78,7 @@ const help=[
 
 class Args {
   private fields=new Map<string,string>();
+  private given:string[]=[];
 
   constructor(command:string,words:string[]){
     check(Object.hasOwn(commands,command),"command",0,"未知命令");
@@ -80,16 +86,23 @@ class Args {
     for(let i=0;i<words.length;i+=2){
       const field=words[i];
       const value=words[i+1];
-      check(allowed.includes(field)&&value&&!value.startsWith("--")&&!this.fields.has(field),
+      const again=repeated.has(command)&&field==="--input"&&this.fields.has("--input");
+      check(allowed.includes(field)&&value&&!value.startsWith("--")&&(again||!this.fields.has(field)),
         "option",0,"无效、重复或缺值的参数 "+field);
+      if(again) this.given.push(this.fields.get("--input")!);
       this.fields.set(field,value);
     }
+    if(this.given.length) this.given.push(this.fields.get("--input")!);
   }
 
   value(field:string){
     const value=this.fields.get(field);
     check(value,"option",0,"需要参数 "+field);
     return value;
+  }
+
+  paths(){
+    return this.given.length?this.given:[this.value("--input")];
   }
 
   integer(field:string,min:number,max:number, fallback?:number){
@@ -123,6 +136,14 @@ async function execute(command:string,raw:string[]){
     const file=convert(await loadJson(path,8*1024*1024),registry);
     await saveNew(args.value("--output"),file.tape);
     return {sha256:file.sha256,bytes:file.bytes,tests:file.tests};
+  }
+  if(command==="joint"||command==="joint-spans"){
+    const request=await loadJson(args.value("--request"),1024*1024);
+    const inputs=[];
+    // Each record arrives as its own file and carries its own run sequence;
+    // cross-file bench continuity is judged by the joint review, not here.
+    for(const source of args.paths()) inputs.push(await ingest(source,registry,chunk,false,false));
+    return command==="joint"?joint(inputs,pairs(request)):spans(inputs,pairs(request));
   }
   const input=await ingest(path,registry,chunk,diagnostics.has(command));
   switch(command){

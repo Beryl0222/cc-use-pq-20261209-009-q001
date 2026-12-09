@@ -62,16 +62,17 @@ function build(packet:Transaction,registry:Registry):Result{
 }
 
 export class Ledger {
-  private readonly byRun=new Map<string,{semantic:string;result:Result}>();
+  private readonly byRun=new Map<string,{semantic:string;result:Result;packet:Transaction}>();
   private readonly byBench=new Map<string,{sequence:number;start:number}>();
   private readonly receipts:Receipt[]=[];
   private readonly indexedLines=new Map<number,Source>();
   private points=0;
 
-  constructor(readonly registry:Registry){}
+  constructor(readonly registry:Registry, private readonly strictSequence=true) {}
 
   submit(packet:Transaction){
-    const {run,bench,seq,started,source}=packet.header;
+    const {run,bench,seq,started}=packet.header;
+    const source=packet.header.source;
     check(this.receipts.length<1500,"run_limit",source.from,"单份来件包含过多试验");
     const prior=this.byRun.get(run);
     if(prior){
@@ -82,10 +83,10 @@ export class Ledger {
       return;
     }
     const last=this.byBench.get(bench);
-    check(seq===(last?.sequence??0)+1&&(!last||last.start<=started),"run_sequence",source.from,"试验台编号或时间不连续");
+    if(this.strictSequence) check(seq===(last?.sequence??0)+1&&(!last||last.start<=started),"run_sequence",source.from,"试验台编号或时间不连续");
     check(this.points+packet.points.length<=65_536,"point_total",source.from,"来件读数超过总容量");
     const result=build(packet,this.registry);
-    this.byRun.set(run,{semantic:packet.semantic,result});
+    this.byRun.set(run,{semantic:packet.semantic,result,packet});
     this.byBench.set(bench,{sequence:seq,start:started});
     this.receipts.push({run,bench,seq,status:result.state==="void"?"void":"accepted",from:source.from,
       to:packet.end.to,source,original:source});
@@ -100,6 +101,12 @@ export class Ledger {
 
   result(id:string){
     const known=this.byRun.get(id)?.result;
+    check(known,"run_unknown",0,"没有已受理的此项试验");
+    return known;
+  }
+
+  packet(id:string){
+    const known=this.byRun.get(id)?.packet;
     check(known,"run_unknown",0,"没有已受理的此项试验");
     return known;
   }
